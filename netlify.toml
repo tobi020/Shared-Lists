@@ -1,5 +1,5 @@
 # Jeder Push auf `main` veröffentlicht die Seite automatisch (kein Build-Schritt).
-# Netlify installiert nur `web-push` für die Push-Funktion.
+# Netlify installiert nur `web-push` und `@netlify/blobs` für die Funktionen.
 [build]
   publish = "."
   functions = "netlify/functions"

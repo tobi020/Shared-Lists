@@ -9,9 +9,12 @@ test('jedes im Picker genannte Icon existiert', () => {
   assert.deepEqual(used.filter(k => !ICONS[k]), [])
 })
 
-test('jedes in app.js benutzte Icon existiert', () => {
-  const src = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8')
-  const used = [...src.matchAll(/ICONS\.(\w+)/g)].map(m => m[1])
+const read = f => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8')
+const CODE = ['app.js', 'dates-ui.js', 'notes-ui.js', 'util.js', 'merge.js', 'gestures.js', 'dates.js']
+
+test('jedes im Code benutzte Icon existiert', () => {
+  const src = CODE.map(read).join('\n')
+  const used = [...src.matchAll(/ICONS\.(\w+)|icon: '(\w+)'/g)].map(m => m[1] || m[2])
   assert.deepEqual([...new Set(used)].filter(k => !ICONS[k]), [])
 })
 
@@ -38,10 +41,9 @@ test('alle Titelbilder sind gültige Bilder, jede ID bekommt eins', () => {
 test('Service Worker hält alle Dateien der App für offline bereit', () => {
   const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8')
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8')
-  const app = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8')
   const files = [
     ...[...html.matchAll(/(?:src|href)="\.?\/?([\w-]+\.(?:json|js|css|png|ico))/g)].map(m => m[1]),
-    ...[...app.matchAll(/from '\.\/([\w-]+\.js)'/g)].map(m => m[1]),
+    ...[...CODE.map(read).join('\n').matchAll(/from '\.\/([\w-]+\.js)'/g)].map(m => m[1]),
   ]
   assert.deepEqual([...new Set(files)].filter(f => f !== 'sw.js' && !sw.includes(`/${f}`)), [])
 })

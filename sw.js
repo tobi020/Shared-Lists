@@ -8,7 +8,8 @@
 // NEUE DATEI im Projekt? Hier eintragen, sonst fehlt sie offline (Test: `node --test`).
 
 const SHELL = [
-  '/', '/style.css', '/app.js', '/icons.js', '/covers.js', '/merge.js', '/gestures.js', '/firebase-config.js',
+  '/', '/style.css', '/app.js', '/icons.js', '/covers.js', '/merge.js', '/gestures.js',
+  '/util.js', '/dates.js', '/dates-ui.js', '/notes-ui.js', '/firebase-config.js',
   '/manifest.json', '/favicon.ico', '/icon-180.png', '/icon-192.png', '/icon-512.png',
 ]
 const CACHE = 'holzstein-shell'

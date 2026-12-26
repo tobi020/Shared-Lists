@@ -28,13 +28,17 @@ Alles davon wurde ausdrücklich gewünscht – nicht „aufräumen":
 - Abgehaktes rutscht animiert nach unten; Töne beim Abhaken und Hinzufügen.
 - Fotos öffnen im Vollbild wie eine Instagram-Story (Listen-Icon + Name oben, Wischen schließt).
 - Listen lassen sich in Projekte ziehen; ein Projekt löschen löscht nie seine Listen.
+- Termine, Geburtstage, Jahrestage frei anlegen, umbenennen, löschen; Projekte haben einen Zeitraum mit
+  Countdown auf dem Titelbild. Erinnert wird per Push nur an runden Tagen (100, 50, 30, 10), übermorgen, morgen, heute.
+- Zettel (Text, Zeichnung oder Bild) liegen beim anderen oben in der App und sind **genau einmal** ansehbar.
+  Dafür gibt es **absichtlich keine Push-Mitteilung**.
 - Die Adresse darf sich **nie** ändern, sonst müssten beide die App neu zum Home-Bildschirm hinzufügen.
 
 ## Starten und testen
 
 ```
 python serve.py        # http://localhost:3001, ohne Cache
-node --test            # Sync-Logik, Icons, Titelbilder, Push-Funktion, Offline-Dateiliste
+node --test            # Sync-Logik, Termine, Erinnerungen, Icons, Titelbilder, Push, Offline-Dateiliste
 ```
 
 Kein Build, kein Framework, keine Pakete lokal. `localhost` schreibt in die **echte** Datenbank –
@@ -56,11 +60,17 @@ ab. Das ist der Testbrowser, nicht die App: Zieh-Tests jeweils in einem frischen
 | `index.html` | Gerüst: Kopf, Seite, alle `<dialog>`-Sheets |
 | `style.css` | Alle Styles. Farben/Maße als Variablen oben, Handy zuerst, Desktop ab 701 px |
 | `app.js` | Klasse `ListApp`: State, Sync, Darstellung, Sheets, Push, Fotos |
+| `dates-ui.js` / `notes-ui.js` | Termine / Zettel in der Oberfläche, werden an `ListApp` gehängt |
+| `dates.js` | Datumslogik und Erinnerungstexte – benutzt von App **und** Server (getestet) |
+| `util.js` | Gemeinsame Helfer (`$`, `haptic`, `reconcile`, `esc` …) |
 | `merge.js` | Drei-Wege-Abgleich zweier Geräte (reine Funktionen, getestet) |
 | `gestures.js` | Wischen, Gedrückthalten, Ziehen – für Finger und Maus |
 | `icons.js` / `covers.js` | Icons mit Suchbegriffen / gezeichnete Titelbilder |
 | `sw.js` | Offline-Start, automatische Updates, Push-Anzeige |
 | `netlify/functions/send-push.js` | Verschickt Push-Mitteilungen |
+| `netlify/functions/reminders.mjs` | Läuft stündlich, verschickt fällige Erinnerungen (9–22 Uhr deutscher Zeit) |
+| `netlify/functions/register-room.mjs` | Meldet einen Raum für Erinnerungen an; `GET` zeigt den letzten Lauf |
+| `netlify/lib/` | Gemeinsamer Code der Funktionen, ohne Netlify testbar |
 | `firestore.rules` | Datenbankregeln – **nur Kopie**, gelten erst nach Einfügen in der Firebase Console |
 
 **Neue Datei?** In `SHELL` in `sw.js` eintragen, sonst fehlt sie offline (ein Test prüft das).
@@ -74,8 +84,12 @@ rooms/{roomId}   listTypes: string[]            Reihenfolge der Listen
                  listNames, listIcons: { [listenId]: string }
                  lists: { [listenId]: Item[] }
                  projects: { id, name, image, coverPreset, listTypes[] }[]
+                 dates: { id, kind: event|birthday|anniversary|project, title, date, end, time,
+                          icon, note, projectId, noYear, mute }[]      Daten als 'JJJJ-MM-TT'
+                 notes: { id, from, name, paper, createdAt }[]         nur der Hinweis, nicht der Inhalt
                  pushSubs: { [geräteId]: { sub, ts, name } }
 images/{id}      { data: "data:image/jpeg…", roomId, createdAt }
+                 bei Zetteln: data = JSON { kind: text|draw|photo, text | src }, nach dem Ansehen ''
 
 Item = { id, text, completed, createdAt, priority: low|medium|high, listType, tags[], notes, image }
 ```
@@ -93,6 +107,11 @@ schreibt in einer Transaktion. Regeln, die nicht verletzt werden dürfen:
 4. `render()` darf vorhandene Elemente nicht neu bauen (`reconcile`), sonst schließt sich beim
    Tippen die Tastatur, sobald das andere Handy etwas ändert.
 5. „Rückgängig" läuft über `_undoable()` und nimmt nur die eigene Änderung zurück.
+
+**Erinnerungen:** Der Server darf die Räume nicht auflisten (Datenbankregeln). Deshalb meldet die App einen
+Raum mit Terminen einmal im Monat bei `register-room` an; `reminders` arbeitet nur diese Liste ab und merkt
+sich in Netlify Blobs, was heute schon verschickt wurde. Auf `localhost` wird nichts angemeldet. Kontrolle:
+`/.netlify/functions/register-room` im Browser öffnen → Zeitpunkt und Anzahl des letzten Laufs.
 
 ## Flüssige Animationen
 
@@ -133,4 +152,5 @@ selbst neu (`sw.js` → `_onUpdate()`). Keine Versionsnummer, kein Neu-Hinzufüg
 
 ## Ideen für später
 
+Kasse (Ausgaben teilen), gemeinsam entscheiden (beide wischen, Treffer), Essensplan, Album. Außerdem:
 Aktivitäts-Verlauf („wer hat was geändert"), Link-Vorschau mit Titel und Bild, verwaiste Fotos aufräumen.

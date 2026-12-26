@@ -74,11 +74,17 @@
         <p>Keine Internetverbindung.</p>
         <button class="btn quiet" type="button" onclick="location.reload()">Nochmal versuchen</button>
       </div>
+      <!-- Zettel vom anderen -->
+      <div class="notes" id="notes" hidden></div>
       <!-- Drei Ansichten nebeneinander: Umschalten blendet nur um, statt alles neu zu bauen -->
       <div class="view" id="view-home">
         <section class="projects" hidden>
           <h2 class="section-title">Projekte</h2>
           <div class="tiles" id="tiles"></div>
+        </section>
+        <section class="dates" hidden>
+          <div class="section-head"><h2 class="section-title">Termine</h2><button class="link-btn" type="button" data-action="all-dates" aria-label="Alle Termine">Alle</button></div>
+          <div class="date-list"></div>
         </section>
         <h2 class="section-title lists-title" hidden>Listen</h2>
         <div class="cards"></div>
@@ -86,10 +92,12 @@
       </div>
       <div class="view" id="view-project" hidden>
         <div class="hero" id="hero"></div>
+        <section class="dates" hidden><div class="date-list"></div></section>
         <div class="cards"></div>
         <div class="empty-page" hidden></div>
       </div>
       <div class="view" id="view-search" hidden>
+        <section class="dates" hidden><div class="date-list"></div></section>
         <div class="cards"></div>
         <div class="empty-page" hidden></div>
       </div>
@@ -175,6 +183,79 @@
       <input class="field icon-search" id="icon-search" type="search" placeholder="Suchen" aria-label="Icon suchen" autocomplete="off" />
       <div class="sheet-body"><div class="icon-grid" id="icon-grid"></div></div>
     </div>
+  </dialog>
+
+  <!-- Alle Termine -->
+  <dialog class="sheet" id="sheet-dates" aria-labelledby="dates-title">
+    <div class="sheet-panel tall" tabindex="-1">
+      <div class="sheet-head"><button class="link-btn" type="button" id="dates-new">Neu</button><h2 id="dates-title">Termine</h2><button class="link-btn strong" type="button" data-close>Fertig</button></div>
+      <div class="sheet-body" id="all-dates"></div>
+    </div>
+  </dialog>
+
+  <!-- Termin anlegen und bearbeiten, Zeitraum eines Projekts -->
+  <dialog class="sheet" id="sheet-date" aria-labelledby="date-title">
+    <form class="sheet-panel" method="dialog" tabindex="-1" novalidate>
+      <div class="sheet-head">
+        <button class="link-btn" type="button" data-close>Abbrechen</button>
+        <h2 id="date-title"></h2>
+        <button class="link-btn strong" type="submit">Sichern</button>
+      </div>
+      <div class="sheet-body">
+        <div class="segmented" id="date-kind" role="radiogroup" aria-label="Art">
+          <button type="button" role="radio" data-kind="event">Termin</button>
+          <button type="button" role="radio" data-kind="birthday">Geburtstag</button>
+          <button type="button" role="radio" data-kind="anniversary">Jahrestag</button>
+        </div>
+        <div class="ask-row" id="date-name-row">
+          <button class="icon-tile" id="date-icon" type="button" aria-label="Icon wählen"></button>
+          <input class="field" id="date-name" type="text" maxlength="60" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" aria-label="Titel" />
+        </div>
+        <div class="group">
+          <div class="field-row" data-field="date"><label><span></span><b class="value"></b><input type="date" /></label></div>
+          <div class="field-row" data-field="end"><label><span>Ende</span><b class="value"></b><input type="date" /></label><button class="icon-btn row-clear" type="button" aria-label="Ende entfernen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l8 8M16 8l-8 8"/></svg></button></div>
+          <div class="field-row" data-field="time"><label><span>Uhrzeit</span><b class="value"></b><input type="time" /></label><button class="icon-btn row-clear" type="button" aria-label="Uhrzeit entfernen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l8 8M16 8l-8 8"/></svg></button></div>
+          <div class="field-row" data-field="projectId"><label><span>Projekt</span><b class="value"></b><select></select></label></div>
+        </div>
+        <div class="group">
+          <div class="field-row" data-field="years"><label><span></span><input class="switch" type="checkbox" switch /></label></div>
+          <div class="field-row" data-field="remind"><label><span>Erinnern</span><input class="switch" type="checkbox" switch /></label></div>
+        </div>
+        <div class="group"><textarea class="field bare" id="date-note" rows="2" maxlength="1000" placeholder="Notizen" aria-label="Notizen" autocapitalize="sentences"></textarea></div>
+        <button class="btn danger-quiet" type="button" id="date-delete"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Zettel schreiben -->
+  <dialog class="sheet" id="sheet-note" aria-labelledby="note-title">
+    <form class="sheet-panel" method="dialog" tabindex="-1">
+      <div class="sheet-head">
+        <button class="link-btn" type="button" data-close>Abbrechen</button>
+        <h2 id="note-title">Zettel</h2>
+        <button class="link-btn strong" type="submit" id="note-send">Senden</button>
+      </div>
+      <div class="segmented" id="note-mode" role="radiogroup" aria-label="Art">
+        <button type="button" role="radio" data-mode="text">Text</button>
+        <button type="button" role="radio" data-mode="draw">Zeichnung</button>
+        <button type="button" role="radio" data-mode="photo">Bild</button>
+      </div>
+      <div class="note-paper" id="note-paper">
+        <textarea id="note-text" rows="1" maxlength="280" aria-label="Nachricht" autocapitalize="sentences"></textarea>
+        <canvas id="note-canvas" aria-label="Zeichenfläche" hidden></canvas>
+        <button type="button" id="note-pick" hidden></button>
+        <button type="button" id="note-photo" aria-label="Anderes Foto auswählen" hidden><img alt="" /></button>
+      </div>
+      <div class="swatches" id="note-pens" role="radiogroup" aria-label="Stift"></div>
+      <div class="swatches papers" id="note-papers" role="radiogroup" aria-label="Papier"></div>
+    </form>
+  </dialog>
+
+  <!-- Zettel ansehen -->
+  <dialog class="note-view" id="note-view" aria-label="Zettel" tabindex="-1">
+    <div class="viewer-head"><span class="viewer-avatar"></span><span class="viewer-name"></span></div>
+    <button class="viewer-close" type="button" aria-label="Schließen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="note-sheet"></div>
   </dialog>
 
   <!-- Foto-Vollbild -->

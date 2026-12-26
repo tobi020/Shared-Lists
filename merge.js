@@ -14,6 +14,8 @@
 //
 // Reine Funktionen ohne DOM/Firebase — Tests: `node --test`
 
+import { normalizeDates } from './dates.js'
+
 export const PRIORITIES = ['low', 'medium', 'high']
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -99,7 +101,9 @@ export function mergeState(base, local, remote) {
     ...mergeMap(bp, lp, rp),
     listTypes: mergeIdArray(bp?.listTypes, lp.listTypes, rp.listTypes),
   }))
-  return normalizeState({ listTypes, listNames, listIcons, lists, projects })
+  const dates = mergeById(b.dates, local.dates, remote.dates)
+  const notes = mergeById(b.notes, local.notes, remote.notes)
+  return normalizeState({ listTypes, listNames, listIcons, lists, projects, dates, notes })
 }
 
 /** Rohdaten (localStorage/Firestore) in eine garantiert gültige Form bringen. */
@@ -132,6 +136,7 @@ export function normalizeState(raw) {
   const projects = (Array.isArray(src.projects) ? src.projects : [])
     .filter(p => isObj(p) && p.id && p.name)
     .map(p => ({
+      ...p,   // unbekannte Felder neuerer App-Versionen behalten
       id: String(p.id),
       name: String(p.name),
       image: typeof p.image === 'string' ? p.image : null,
@@ -139,12 +144,20 @@ export function normalizeState(raw) {
       listTypes: (Array.isArray(p.listTypes) ? p.listTypes : []).filter(lt => lt in lists && !taken.has(lt) && taken.add(lt)),
     }))
 
-  return { listTypes, listNames, listIcons, lists, projects }
+  // Der Zeitraum eines gelöschten Projekts verschwindet mit ihm
+  const dates = normalizeDates(src.dates).filter(d => d.kind !== 'project' || projects.some(p => p.id === d.projectId))
+  const notes = (Array.isArray(src.notes) ? src.notes : [])
+    .filter(n => isObj(n) && n.id && n.from)
+    .map(n => ({ id: String(n.id), from: String(n.from), name: String(n.name || 'Jemand'), paper: String(n.paper || ''), createdAt: Number(n.createdAt) || 0 }))
+
+  return { listTypes, listNames, listIcons, lists, projects, dates, notes }
 }
 
-/** Server-Dokument → State. Ältere App-Versionen schreiben keine Icons: dann die bekannten behalten. */
+/** Server-Dokument → State. Was eine ältere App-Version nicht kennt, fehlt im Dokument: dann das Bekannte behalten. */
 export function fromRemote(raw, base) {
   const s = normalizeState(raw)
   if (!isObj(raw?.listIcons)) s.listIcons = clone(base?.listIcons) || {}
+  if (!Array.isArray(raw?.dates)) s.dates = clone(base?.dates) || []
+  if (!Array.isArray(raw?.notes)) s.notes = clone(base?.notes) || []
   return s
 }

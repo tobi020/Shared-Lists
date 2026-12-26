@@ -2,6 +2,10 @@ import { ICONS, ICON_NAMES, ICON_CATEGORIES, DEFAULT_LIST_ICONS, searchIcons, su
 import { COVER_PRESETS, coverSrc, defaultCover } from './covers.js'
 import { mergeState, normalizeState, fromRemote, deepEqual, clone } from './merge.js'
 import { initGestures, initSheetDrag, flip } from './gestures.js'
+import { $, isPhone, isTouch, calmMotion, isIOS, plural, esc, uuid, store, haptic, EASE_OUT, setText, reconcile } from './util.js'
+import { rangeText } from './dates.js'
+import { datesUI } from './dates-ui.js'
+import { notesUI } from './notes-ui.js'
 
 // ── Konfiguration ──────────────────────────────────────────────────────────
 
@@ -22,42 +26,6 @@ const VAPID_PUBLIC_KEY = 'BIzaMgivZsLtIqYmsjAbU9De2QUFgbOuZT4ZwtHvDlvxfxxl2uDv8C
 
 const PRIORITY = { low: 'Normal', medium: 'Mittel', high: 'Hoch' }
 
-// ── Kleine Helfer ──────────────────────────────────────────────────────────
-
-const $ = id => document.getElementById(id)
-const isPhone = matchMedia('(max-width: 700px)')
-const isTouch = matchMedia('(hover: none) and (pointer: coarse)')
-const calmMotion = matchMedia('(prefers-reduced-motion: reduce)')
-const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
-const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
-const uuid = () => crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-
-const store = {
-  get(k) { try { return localStorage.getItem(k) } catch { return null } },
-  set(k, v) { try { localStorage.setItem(k, v); return true } catch (e) { console.warn('[Speicher]', e.message); return false } },
-}
-
-// Android/Samsung vibriert. iOS kennt keine Vibration, gibt aber beim Umlegen
-// eines nativen Schalters einen Tick ab (von Apple in neueren Versionen für
-// Skripte abgeschaltet — die Checkboxen sind deshalb echte Schalter, siehe _createRow).
-let tickLabel = null
-function haptic(kind = 'light') {
-  if (!isTouch.matches) return
-  if (navigator.vibrate) { navigator.vibrate({ light: 8, medium: 18, success: [10, 45, 16] }[kind]); return }
-  if (!isIOS) return
-  if (!tickLabel) {
-    tickLabel = document.createElement('label')
-    tickLabel.hidden = true
-    tickLabel.innerHTML = '<input type="checkbox" switch tabindex="-1">'
-    document.body.appendChild(tickLabel)
-  }
-  tickLabel.click()
-}
-
-const EASE_OUT = 'cubic-bezier(.22,.9,.28,1)'
-const setText = (el, text) => { if (el.textContent !== text) el.textContent = text }
-
 /** Lässt `el` aus dem Rechteck `from` an seinen Platz wachsen. Nur Transformationen, das Bild wird
  *  gegenläufig skaliert und dadurch nicht verzerrt. */
 function morph(el, from) {
@@ -72,23 +40,7 @@ function morph(el, from) {
   const opt = { duration: 460, easing: 'linear' }
   el.animate(outer, opt)
   inner.animate(counter, opt)
-  for (const x of el.querySelectorAll('.hero-text, .tile-text, .round')) x.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, { opacity: 1 }], { duration: 380 })
-}
-
-/** Kinder eines Containers an eine Liste von Schlüsseln angleichen, ohne vorhandene Elemente neu zu bauen
- *  (so bleiben Eingaben, Fokus und Tastatur erhalten, wenn das andere Gerät etwas ändert). */
-function reconcile(container, keys, create, update) {
-  const want = new Set(keys)
-  const have = new Map()
-  for (const el of [...container.children]) want.has(el.dataset.key) ? have.set(el.dataset.key, el) : el.remove()
-  let cursor = container.firstElementChild
-  for (const key of keys) {
-    let el = have.get(key)
-    if (!el) { el = create(key); el.dataset.key = key; container.insertBefore(el, cursor) }
-    else if (el === cursor) cursor = cursor.nextElementSibling
-    else container.insertBefore(el, cursor)
-    update(el, key)
-  }
+  for (const x of el.querySelectorAll('.hero-text, .tile-text, .count, .round')) x.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, { opacity: 1 }], { duration: 380 })
 }
 
 // ── Raum (steckt im Link: ?room=…) ─────────────────────────────────────────
@@ -162,6 +114,8 @@ class ListApp {
     this._initViewer()
     this._initSound()
     this._initCards()
+    this._initDates()
+    this._initNotes()
     if (this.state.projects.some(p => p.id === history.state?.project)) this.projectId = history.state.project
     this.render()
     this._connect()
@@ -188,7 +142,7 @@ class ListApp {
 
   _onUpdate() {
     const typing = document.activeElement?.matches('input:not([type=checkbox]), textarea') || [...document.querySelectorAll('.add input')].some(i => i.value)
-    const busy = typing || this._dragging || this.query || document.querySelector('dialog[open]') || !$('viewer').hidden || Object.values(this._draft).some(d => d.photo)
+    const busy = typing || this._dragging || this.query || document.querySelector('dialog[open]') || !$('viewer').hidden || this._noteStarted() || Object.values(this._draft).some(d => d.photo)
     const last = Number(sessionStorage.getItem('_listAppReload') || 0)
     const reload = () => { this._persistNow(); sessionStorage.setItem('_listAppReload', Date.now()); location.reload() }
     if (!busy && Date.now() - last > 60000) reload()
@@ -243,6 +197,7 @@ class ListApp {
       this._ref = fs.doc(this._db, 'rooms', this.room)
       this._listen()
       this._uploadPendingImages()
+      this._burnNotes()
     } catch (e) {
       console.warn('[Sync] nicht erreichbar:', e.message)
       this._setSync('offline')
@@ -263,6 +218,7 @@ class ListApp {
       }
       if (!snap.metadata.fromCache) this._serverSeen = true
       this._ingest(snap.data())
+      if (!snap.metadata.fromCache && !this._dirty) this._registerReminders()
       this._setSync(snap.metadata.fromCache ? 'offline' : this._dirty ? 'syncing' : 'synced')
     }, err => {
       console.error('[Sync]', err)
@@ -335,7 +291,7 @@ class ListApp {
       return
     } finally { this._pushing = false }
     if (this._pushWanted || this._dirty) this._schedulePush()
-    else this._setSync('synced')
+    else { this._setSync('synced'); this._registerReminders() }
   }
 
   /** Nur melden, wenn etwas nicht stimmt — solange alles läuft, bleibt die Kopfzeile ruhig. */
@@ -490,7 +446,11 @@ class ListApp {
     const text = n ? `${n === 1 ? 'Die enthaltene Liste bleibt' : `Die ${n} enthaltenen Listen bleiben`} erhalten und ${n === 1 ? 'liegt' : 'liegen'} danach wieder auf der Startseite.` : 'Das Projekt ist leer.'
     if (!await this._confirm(`„${p.name}“ löschen?`, text, 'Projekt löschen')) return
     if (this.projectId === id) this.closeProject()
-    this._undoable('Projekt gelöscht', () => { this.state.projects = this.state.projects.filter(x => x.id !== id) })
+    this._undoable('Projekt gelöscht', () => {
+      this.state.projects = this.state.projects.filter(x => x.id !== id)
+      this.state.dates = this.state.dates.filter(d => d.kind !== 'project' || d.projectId !== id)
+      this.state.dates.forEach(d => { if (d.projectId === id) d.projectId = null })
+    })
   }
 
   _setCover(id, cover) {
@@ -568,10 +528,12 @@ class ListApp {
       view.querySelector('.lists-title').hidden = !projects.length || !keys.length
       reconcile($('tiles'), projects.map(p => p.id), () => this._createTile(), (el, id) => this._updateTile(el, id))
     }
+    const dates = this._renderDates(view, project, q)
+    this._renderNotes()
     reconcile(view.querySelector('.cards'), keys, lt => this._createCard(lt), (el, lt) => this._updateCard(el, lt))
 
     const empty = view.querySelector('.empty-page')
-    empty.hidden = keys.length > 0 || (!q && !project && projects.length > 0)
+    empty.hidden = keys.length > 0 || (q && dates > 0) || (!q && !project && (projects.length > 0 || dates > 0))
     this._prefill()
     if (!empty.hidden) empty.innerHTML = q ? `${ICONS.inbox}<p>Nichts gefunden</p>` : `${ICONS.inbox}<button class="btn quiet" type="button" data-action="new-list">Neue Liste</button>`
   }
@@ -586,8 +548,10 @@ class ListApp {
   }
 
   _projectSummary(p) {
-    if (!p.listTypes.length) return 'Noch leer'
     const open = p.listTypes.reduce((n, lt) => n + this._items(lt).filter(i => !i.completed).length, 0)
+    const period = this._period(p.id)
+    if (period) return rangeText(period) + (open ? ` · ${open} offen` : '')
+    if (!p.listTypes.length) return 'Noch leer'
     return `${plural(p.listTypes.length, 'Liste', 'Listen')} · ${open} offen`
   }
 
@@ -598,19 +562,21 @@ class ListApp {
         <div class="cover-box"><img class="cover" alt="" /></div>
         <button class="round" type="button" data-action="close-project" aria-label="Zurück zur Startseite">${ICONS.back}</button>
         <button class="round" type="button" data-action="project-menu" aria-label="Projekt-Optionen">${ICONS.more}</button>
-        <div class="hero-text"><h2></h2><p></p></div>`
+        <div class="hero-text"><h2></h2><p></p></div>
+        <button class="count" type="button" data-action="edit-period"></button>`
     }
     hero.dataset.key = p.id
     this._coverImg(hero.querySelector('img'), p)
     hero.querySelector('h2').textContent = p.name
     hero.querySelector('.hero-text p').textContent = this._projectSummary(p)
+    this._renderCount(hero, p)
   }
 
   _createTile() {
     const el = document.createElement('article')
     el.className = 'tile'
     el.innerHTML = `
-      <button class="tile-open" type="button" data-action="open-project"><span class="cover-box"><img class="cover" alt="" /></span><span class="tile-text"><b></b><small></small></span></button>
+      <button class="tile-open" type="button" data-action="open-project"><span class="cover-box"><img class="cover" alt="" /></span><span class="tile-text"><b></b><small></small></span><span class="count"></span></button>
       <button class="round small" type="button" data-action="project-menu" aria-label="Projekt-Optionen">${ICONS.more}</button>`
     return el
   }
@@ -618,8 +584,9 @@ class ListApp {
   _updateTile(el, id) {
     const p = this._project(id)
     this._coverImg(el.querySelector('img'), p)
-    el.querySelector('b').textContent = p.name
-    el.querySelector('small').textContent = this._projectSummary(p)
+    el.querySelector('.tile-text b').textContent = p.name
+    el.querySelector('.tile-text small').textContent = this._projectSummary(p)
+    this._renderCount(el, p)
   }
 
   _createCard(lt) {
@@ -839,10 +806,12 @@ class ListApp {
     $('search-clear').addEventListener('click', () => { this._clearSearch(); this.render(); search.focus() })
 
     $('add-menu-btn').addEventListener('click', e => {
-      if (this._project()) { this.addList(); return }
+      const project = this._project()
       this._menu(e.currentTarget, [
-        { icon: 'list', label: 'Neue Liste', run: () => this.addList(null) },
-        { icon: 'folder', label: 'Neues Projekt', run: () => this.addProject() },
+        { icon: 'list', label: 'Neue Liste', run: () => this.addList() },
+        !project && { icon: 'folder', label: 'Neues Projekt', run: () => this.addProject() },
+        { icon: 'calendar', label: 'Neuer Termin', run: () => this._editDate(null, { projectId: project?.id ?? null }) },
+        { icon: 'note', label: 'Neuer Zettel', run: () => this._composeNote() },
       ])
     })
     $('theme-btn').addEventListener('click', e => this._toggleTheme(e.currentTarget))
@@ -933,6 +902,10 @@ class ListApp {
         case 'open-project': this.openProject(projectId); break
         case 'close-project': this.closeProject(); break
         case 'project-menu': this._projectMenu(projectId, btn); break
+        case 'edit-period': this._editPeriod(projectId); break
+        case 'edit-date': this._editDate(btn.dataset.key); break
+        case 'all-dates': this._showAllDates(); break
+        case 'open-note': this._openNote(btn.dataset.key); break
       }
     })
 
@@ -984,6 +957,7 @@ class ListApp {
     this._menu(anchor, [
       { icon: 'pencil', label: 'Umbenennen', run: () => this.renameProject(id) },
       { icon: 'image', label: 'Titelbild ändern', run: () => this._pickCover(id) },
+      { icon: 'calendar', label: 'Zeitraum', run: () => this._editPeriod(id) },
       { icon: 'trash', label: 'Projekt löschen', danger: true, run: () => this.deleteProject(id) },
     ])
   }
@@ -1267,6 +1241,7 @@ class ListApp {
   _toast(text, action, run, ms = action ? 6000 : 2600) {
     const box = $('toasts')
     box.replaceChildren()
+    ;(document.querySelector('dialog[open]:not(.closing)') || document.body).appendChild(box)   // sonst läge sie unter dem Sheet
     const el = document.createElement('div')
     el.className = 'toast glass'
     el.innerHTML = `<span>${esc(text)}</span>${action ? `<button type="button">${esc(action)}</button>` : ''}`
@@ -1381,7 +1356,7 @@ class ListApp {
     const ctx = this._audio
     if (!ctx) return
     if (ctx.state !== 'running') ctx.resume()
-    const [type, from, to, dur, vol] = { check: ['sine', 520, 880, .22, .12], uncheck: ['sine', 520, 260, .15, .08], add: ['triangle', 660, 880, .12, .09] }[kind]
+    const [type, from, to, dur, vol] = { check: ['sine', 520, 880, .22, .12], uncheck: ['sine', 520, 260, .15, .08], add: ['triangle', 660, 880, .12, .09], note: ['sine', 587, 1175, .34, .1] }[kind]
     const osc = ctx.createOscillator(), gain = ctx.createGain(), t = ctx.currentTime
     osc.connect(gain).connect(ctx.destination)
     osc.type = type
@@ -1593,6 +1568,8 @@ class ListApp {
     addEventListener('keydown', e => { if (e.key === 'Escape' && !v.hidden) { e.preventDefault(); e.stopImmediatePropagation(); close() } }, true)
   }
 }
+
+Object.assign(ListApp.prototype, datesUI, notesUI)
 
 window.app = new ListApp()
 sessionStorage.removeItem('_listAppBoot')
