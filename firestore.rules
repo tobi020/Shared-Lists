@@ -1,0 +1,21 @@
+// Sicherheitsregeln der Datenbank. Diese Datei wird NICHT automatisch übernommen:
+// Firebase Console → Projekt „claude-shared-lists" → Firestore → Regeln → einfügen → Veröffentlichen.
+//
+// Die App hat keine Konten. Geschützt sind die Listen dadurch, dass niemand die
+// lange Zufalls-ID im Link erraten kann. Deshalb ist „list" (alle Räume auflisten)
+// verboten — wer den Link hat, darf lesen und schreiben, sonst niemand.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /rooms/{roomId} {
+      allow get: if true;
+      allow create, update: if request.resource.data.lists is map && request.resource.data.listTypes is list;
+      allow list, delete: if false;
+    }
+    match /images/{imageId} {
+      allow get: if true;
+      allow create, update: if request.resource.data.data is string && request.resource.data.data.size() < 1000000;
+      allow list, delete: if false;
+    }
+  }
+}

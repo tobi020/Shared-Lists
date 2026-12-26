@@ -1,10 +1,48 @@
-# Netlify-Konfiguration
-# Statische Seite (keine Build-Schritt), Functions in netlify/functions.
-# Netlify erkennt die package.json und installiert web-push automatisch.
-
+# Jeder Push auf `main` veröffentlicht die Seite automatisch (kein Build-Schritt).
+# Netlify installiert nur `web-push` für die Push-Funktion.
 [build]
   publish = "."
   functions = "netlify/functions"
 
 [functions]
   node_bundler = "esbuild"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "geolocation=(), microphone=()"
+
+# Projektdateien gehören nicht auf die öffentliche Seite
+[[redirects]]
+  from = "/CLAUDE.md"
+  to = "/404"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/AGENTS.md"
+  to = "/404"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/README.md"
+  to = "/404"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/tests/*"
+  to = "/404"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/firestore.rules"
+  to = "/404"
+  status = 404
+  force = true
+[[redirects]]
+  from = "/serve.py"
+  to = "/404"
+  status = 404
+  force = true

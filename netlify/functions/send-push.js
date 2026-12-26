@@ -1,73 +1,54 @@
+// Verschickt Web-Push-Mitteilungen an die anderen Geräte eines Raums.
+// Aufruf nur aus der App selbst: POST { subscriptions: [...], payload: { title, body, url, tag } }
 const webpush = require('web-push')
 
-const VAPID_PUBLIC  = process.env.VAPID_PUBLIC
-const VAPID_PRIVATE = process.env.VAPID_PRIVATE
-const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:tobihsrs@gmail.com'
+const { VAPID_PUBLIC, VAPID_PRIVATE, VAPID_SUBJECT = 'mailto:tobihsrs@gmail.com' } = process.env
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+// Nur echte Push-Dienste anschreiben — sonst könnte man die Funktion als Schleuder
+// für Anfragen an beliebige Server missbrauchen.
+const PUSH_HOSTS = [/(^|\.)googleapis\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)push\.services\.mozilla\.com$/, /(^|\.)notify\.windows\.com$/]
+const MAX_SUBSCRIPTIONS = 20
+
+const reply = (statusCode, data) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
+const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '')
+
+function isPushEndpoint(endpoint) {
+  try {
+    const { protocol, hostname } = new URL(endpoint)
+    return protocol === 'https:' && PUSH_HOSTS.some(re => re.test(hostname))
+  } catch { return false }
 }
 
-exports.handler = async (event) => {
-  try {
-    if (event.httpMethod === 'OPTIONS') {
-      return { statusCode: 204, headers: CORS, body: '' }
-    }
-    if (event.httpMethod !== 'POST') {
-      return { statusCode: 405, headers: CORS, body: 'Method Not Allowed' }
-    }
-    if (!VAPID_PUBLIC || !VAPID_PRIVATE) {
-      return { statusCode: 500, headers: CORS, body: 'VAPID keys not configured' }
-    }
+function isSameSite({ headers = {} }) {
+  if (!headers.origin) return true
+  try { return new URL(headers.origin).host === headers.host } catch { return false }
+}
 
-    webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC, VAPID_PRIVATE)
+exports.handler = async event => {
+  if (event.httpMethod !== 'POST') return reply(405, { error: 'Nur POST' })
+  if (!isSameSite(event)) return reply(403, { error: 'Fremde Herkunft' })
+  if (!VAPID_PUBLIC || !VAPID_PRIVATE) return reply(500, { error: 'VAPID-Schlüssel fehlen' })
 
-    let data
+  let data
+  try { data = JSON.parse(event.body || '{}') } catch { return reply(400, { error: 'Ungültiges JSON' }) }
+
+  const subs = (Array.isArray(data.subscriptions) ? data.subscriptions : [])
+    .filter(s => s && isPushEndpoint(s.endpoint))
+    .slice(0, MAX_SUBSCRIPTIONS)
+  const p = data.payload || {}
+  const payload = JSON.stringify({ title: text(p.title, 80), body: text(p.body, 300), url: text(p.url, 300), tag: text(p.tag, 100) })
+
+  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC, VAPID_PRIVATE)
+  const expired = []
+  let sent = 0
+  await Promise.all(subs.map(async sub => {
     try {
-      data = JSON.parse(event.body || '{}')
-    } catch {
-      return { statusCode: 400, headers: CORS, body: 'Bad JSON' }
+      await webpush.sendNotification(sub, payload, { TTL: 86400, urgency: 'high' })
+      sent++
+    } catch (err) {
+      if (err.statusCode === 404 || err.statusCode === 410) expired.push(sub.endpoint)
+      else console.error('[send-push]', new URL(sub.endpoint).host, err.statusCode, err.body || err.message)
     }
-
-    const subscriptions = Array.isArray(data.subscriptions) ? data.subscriptions : []
-    const payload = JSON.stringify(data.payload || {})
-
-    if (!subscriptions.length) {
-      return { statusCode: 200, headers: CORS, body: JSON.stringify({ sent: 0, expired: [] }) }
-    }
-
-    const expired = []
-    let sent = 0
-
-    await Promise.all(subscriptions.map(async (sub) => {
-      if (!sub || !sub.endpoint) return
-      try {
-        await webpush.sendNotification(sub, payload, { TTL: 86400 })
-        sent++
-      } catch (err) {
-        if (err && (err.statusCode === 404 || err.statusCode === 410)) {
-          expired.push(sub.endpoint)
-        } else {
-          console.error('[send-push] failed for endpoint:', sub.endpoint && sub.endpoint.slice(0, 60))
-          console.error('[send-push] error:', err && err.statusCode, err && err.body, err && err.message)
-        }
-      }
-    }))
-
-    return {
-      statusCode: 200,
-      headers: { ...CORS, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sent, expired }),
-    }
-  } catch (err) {
-    // Outer catch: gibt den echten Fehler zurück damit wir ihn im Browser sehen
-    console.error('[send-push] outer error:', err)
-    return {
-      statusCode: 500,
-      headers: { ...CORS, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ error: err && err.message, stack: err && err.stack }),
-    }
-  }
+  }))
+  return reply(200, { sent, expired })
 }
