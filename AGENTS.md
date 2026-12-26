@@ -19,6 +19,9 @@ Alles davon wurde ausdrücklich gewünscht – nicht „aufräumen":
 
 - Bedienung und Texte auf Deutsch, Optik wie aktuelles iOS, Marke rot auf fast schwarz.
 - Glocke, Sonne/Mond, Teilen und Plus sind **einzelne sichtbare Knöpfe** im Kopf, kein Zahnrad-Menü.
+- **Keine Nutzungs- oder Steuerungshinweise** in der Oberfläche (keine Tipps, keine „z. B.…"-Platzhalter).
+- **Kein Punkt** in Logo oder Kopfzeile. Der Sync meldet sich nur als Wort, wenn etwas nicht stimmt.
+- Logo: „&" aus einem Strich, dessen rechter Arm ein Haken ist – im Schriftzug und als App-Icon.
 - Dunkel ist Standard; Hell nur, wenn man es selbst umschaltet.
 - Titelbilder sind **gezeichnete Motive**, keine Farbflächen. Eigene Fotos bleiben zusätzlich möglich.
 - Große Icon-Auswahl mit Kategorien und Suche, alle im selben Linienstil.
@@ -90,6 +93,18 @@ schreibt in einer Transaktion. Regeln, die nicht verletzt werden dürfen:
 4. `render()` darf vorhandene Elemente nicht neu bauen (`reconcile`), sonst schließt sich beim
    Tippen die Tastatur, sobald das andere Handy etwas ändert.
 5. „Rückgängig" läuft über `_undoable()` und nimmt nur die eigene Änderung zurück.
+
+## Flüssige Animationen
+
+Die Bildrate war ausdrücklich Kritik. Deshalb:
+
+- Animiert werden nur `transform` und `opacity` (Aufklappen zusätzlich `clip-path`). Nie Höhe, Rasterzeilen,
+  Verläufe oder Teile innerhalb eines SVG.
+- Kein `backdrop-filter` – auf Samsung beim Scrollen die teuerste Operation.
+- `_updateCard()` überspringt unveränderte Karten. Die drei Ansichten (Start, Projekt, Suche) bleiben im
+  DOM und werden nur umgeblendet.
+- Speichern in `localStorage` ist um 0,5 s verzögert und passiert spätestens beim Verlassen der App.
+- iPhones zeichnen Webseiten mit höchstens 60 Bildern/s, im Stromsparmodus mit 30.
 
 Alles, was aus der Datenbank kommt, mit `textContent` oder `esc()` ausgeben.
 

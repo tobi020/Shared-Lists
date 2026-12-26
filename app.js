@@ -7,12 +7,12 @@ import { initGestures, initSheetDrag, flip } from './gestures.js'
 
 // Vorinstallierte Listen eines neuen Raums
 const LIST_CONFIGS = {
-  todo:         { label: 'Todo',       placeholder: 'Neue Aufgabe',         empty: 'Alles erledigt.' },
-  kochliste:    { label: 'Kochliste',  placeholder: 'Rezept oder Zutat',    empty: 'Was kocht ihr als Nächstes?' },
-  watchlist:    { label: 'Watchlist',  placeholder: 'Film oder Serie',      empty: 'Was wollt ihr sehen?' },
-  'date-ideen': { label: 'Date Ideen', placeholder: 'Neue Date-Idee',       empty: 'Noch keine Ideen. Sei kreativ!' },
+  todo:         { label: 'Todo',       placeholder: 'Neue Aufgabe' },
+  kochliste:    { label: 'Kochliste',  placeholder: 'Rezept oder Zutat' },
+  watchlist:    { label: 'Watchlist',  placeholder: 'Film oder Serie' },
+  'date-ideen': { label: 'Date Ideen', placeholder: 'Neue Date-Idee' },
 }
-const DEFAULT_CONFIG = { label: 'Liste', placeholder: 'Neuer Eintrag', empty: 'Noch nichts drauf.' }
+const DEFAULT_CONFIG = { label: 'Liste', placeholder: 'Neuer Eintrag' }
 
 const STORAGE_KEY = 'claude-list-app-v1'      // + ":<raum>"; ohne Zusatz = Stand vor Dezember 2026
 const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/10.12.2'
@@ -53,6 +53,26 @@ function haptic(kind = 'light') {
     document.body.appendChild(tickLabel)
   }
   tickLabel.click()
+}
+
+const EASE_OUT = 'cubic-bezier(.22,.9,.28,1)'
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text }
+
+/** Lässt `el` aus dem Rechteck `from` an seinen Platz wachsen. Nur Transformationen, das Bild wird
+ *  gegenläufig skaliert und dadurch nicht verzerrt. */
+function morph(el, from) {
+  const to = el.getBoundingClientRect(), inner = el.querySelector('.cover-box')
+  const sx = from.width / to.width, sy = from.height / to.height, dx = from.left - to.left, dy = from.top - to.top
+  const outer = [], counter = []
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24, e = 1 - (1 - t) ** 4, X = sx + (1 - sx) * e, Y = sy + (1 - sy) * e
+    outer.push({ transform: `translate(${dx * (1 - e)}px, ${dy * (1 - e)}px) scale(${X}, ${Y})`, transformOrigin: '0 0' })
+    counter.push({ transform: `scale(${1 / X}, ${1 / Y})`, transformOrigin: '50% 50%' })
+  }
+  const opt = { duration: 460, easing: 'linear' }
+  el.animate(outer, opt)
+  inner.animate(counter, opt)
+  for (const x of el.querySelectorAll('.hero-text, .tile-text, .round')) x.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, { opacity: 1 }], { duration: 380 })
 }
 
 /** Kinder eines Containers an eine Liste von Schlüsseln angleichen, ohne vorhandene Elemente neu zu bauen
@@ -170,14 +190,21 @@ class ListApp {
     const typing = document.activeElement?.matches('input:not([type=checkbox]), textarea') || [...document.querySelectorAll('.add input')].some(i => i.value)
     const busy = typing || this._dragging || this.query || document.querySelector('dialog[open]') || !$('viewer').hidden || Object.values(this._draft).some(d => d.photo)
     const last = Number(sessionStorage.getItem('_listAppReload') || 0)
-    const reload = () => { sessionStorage.setItem('_listAppReload', Date.now()); location.reload() }
+    const reload = () => { this._persistNow(); sessionStorage.setItem('_listAppReload', Date.now()); location.reload() }
     if (!busy && Date.now() - last > 60000) reload()
     else this._toast('Neue Version ist da', 'Neu laden', reload, 60000)
   }
 
   // ── Speichern ──────────────────────────────────
 
+  /** Speichern kostet spürbar Zeit → erst, wenn gerade nichts animiert, spätestens beim Verlassen. */
   _persist() {
+    this._persistTimer ??= setTimeout(() => this._persistNow(), 500)
+  }
+
+  _persistNow() {
+    clearTimeout(this._persistTimer)
+    this._persistTimer = null
     store.set(`${STORAGE_KEY}:${this.room}`, JSON.stringify({ ...this.state, _base: this._base, _dirty: this._dirty }))
   }
 
@@ -260,7 +287,7 @@ class ListApp {
     if (this._dirty || subMissing) this._schedulePush()
   }
 
-  _schedulePush(delay = 250) {
+  _schedulePush(delay = 450) {
     this._pushWanted = true
     this._setSync('syncing')
     clearTimeout(this._pushTimer)
@@ -311,13 +338,12 @@ class ListApp {
     else this._setSync('synced')
   }
 
+  /** Nur melden, wenn etwas nicht stimmt — solange alles läuft, bleibt die Kopfzeile ruhig. */
   _setSync(status) {
-    const label = { synced: 'Alles synchron', syncing: 'Wird gespeichert', offline: 'Offline', error: 'Sync-Fehler' }[status]
     const el = $('sync')
     if (el.dataset.status === status) return
     el.dataset.status = status
-    el.title = status === 'offline' ? 'Offline – Änderungen werden gespeichert und später synchronisiert' : label
-    el.querySelector('span').textContent = label
+    el.textContent = { offline: 'Offline', error: 'Sync-Fehler' }[status] || ''
   }
 
   // ── Listen, Einträge, Projekte ─────────────────
@@ -351,7 +377,7 @@ class ListApp {
     this._commit()
     if (navigator.vibrate) haptic(item.completed ? 'success' : 'light')
     this._sound(item.completed ? 'check' : 'uncheck')
-    setTimeout(() => { this._settling.delete(id); this.render() }, 420)
+    setTimeout(() => { this._settling.delete(id); this.render() }, 360)
     if (item.completed) this._sendPush(`${this._name()} hat „${item.text}“ in ${this._label(lt)} abgehakt.`)
   }
 
@@ -382,7 +408,6 @@ class ListApp {
   }
 
   _dropList({ lt, projectId, order }) {
-    this._hideHint()
     if (projectId) { this._moveList(lt, projectId); return }
     // Nur die sichtbaren Listen tauschen untereinander die Plätze
     const project = this._project()
@@ -402,7 +427,7 @@ class ListApp {
   }
 
   async addList(projectId = this.projectId) {
-    const res = await this._ask({ title: 'Neue Liste', placeholder: 'Name, z. B. Einkaufsliste', ok: 'Erstellen', icon: 'list' })
+    const res = await this._ask({ title: 'Neue Liste', placeholder: 'Name', ok: 'Erstellen', icon: 'list' })
     if (!res) return null
     const lt = `list-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     this.state.listTypes.push(lt)
@@ -413,7 +438,8 @@ class ListApp {
     this._setOpen(lt, true)
     this._commit()
     haptic('success')
-    this._reveal(lt)
+    const el = this._card(lt)
+    if (el) requestAnimationFrame(() => el.scrollIntoView({ behavior: 'smooth', block: 'center' }))
     return lt
   }
 
@@ -444,7 +470,7 @@ class ListApp {
   }
 
   async addProject() {
-    const res = await this._ask({ title: 'Neues Projekt', placeholder: 'Name, z. B. Neapelreise', ok: 'Erstellen' })
+    const res = await this._ask({ title: 'Neues Projekt', placeholder: 'Name', ok: 'Erstellen' })
     if (!res) return
     this.state.projects.push({ id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: res.value, image: null, coverPreset: null, listTypes: [] })
     this._commit()
@@ -490,68 +516,65 @@ class ListApp {
   _showProject(id, animate = true) {
     if (id && !this._project(id)) id = null
     if (id === this.projectId) return
-    const from = this.projectId
-    const tileImg = key => document.querySelector(`.tile[data-key="${CSS.escape(key)}"] .cover`)
-    const update = () => {
-      this.projectId = id
-      this._clearSearch()
-      if (id) {
-        this._homeScroll = $('scroller').scrollTop
-        const lists = this._project(id).listTypes
-        if (lists.length === 1) this._setOpen(lists[0], true)
-      }
-      this.render()
-      $('scroller').scrollTop = id ? 0 : this._homeScroll || 0
-      if (!id && from) { const el = tileImg(from); if (el) el.style.viewTransitionName = 'cover' }
+    const scroller = $('scroller'), from = this.projectId
+    const tile = key => document.querySelector(`.tile[data-key="${CSS.escape(key)}"]`)
+    const smooth = animate && !calmMotion.matches && !document.hidden
+    const start = smooth && (id ? tile(id) : $('hero'))?.getBoundingClientRect()
+
+    if (id) {
+      this._homeScroll = scroller.scrollTop
+      const lists = this._project(id).listTypes
+      if (lists.length === 1) this._setOpen(lists[0], true)
     }
-    if (!animate || !document.startViewTransition || calmMotion.matches || document.hidden) { update(); return }
-    // Titelbild wächst aus der Kachel in den Kopf (und zurück)
-    const el = id && tileImg(id)
-    if (el) el.style.viewTransitionName = 'cover'
-    const html = document.documentElement
-    html.classList.add('vt-nav')
-    html.dataset.vt = id ? 'in' : 'out'
-    const vt = document.startViewTransition(() => { if (el) el.style.viewTransitionName = ''; update() })
-    vt.finished.catch(() => {}).then(() => {
-      html.classList.remove('vt-nav')
-      document.querySelectorAll('.tile .cover').forEach(c => { c.style.viewTransitionName = '' })
-    })
+    this.projectId = id
+    this._clearSearch()
+    this.render()
+    scroller.scrollTop = id ? 0 : this._homeScroll || 0
+    if (!start) return
+
+    // Titelbild wächst aus der Kachel in den Kopf und zurück; der Rest blendet ein
+    const target = id ? $('hero') : tile(from)
+    if (target) morph(target, start)
+    const rest = id ? $('view-project').querySelectorAll('.cards, .empty-page') : [$('view-home')]
+    for (const el of rest) {
+      if (id) el.animate([{ opacity: 0, transform: 'translateY(26px)' }, { opacity: 1, transform: 'none' }], { duration: 380, delay: 50, easing: EASE_OUT, fill: 'backwards' })
+      else el.animate([{ opacity: .25 }, { opacity: 1 }], { duration: 240, easing: 'ease-out' })
+    }
   }
 
   // ── Darstellung ────────────────────────────────
 
+  /** Sichtbare Ansicht: 'home', 'project' oder 'search'. */
+  _view() { return $(`view-${this.query ? 'search' : this._project() ? 'project' : 'home'}`) }
+  _card(lt) { return this._view().querySelector(`.card[data-key="${CSS.escape(lt)}"]`) }
+
+  // Aktualisiert nur die sichtbare Ansicht, und darin nur Karten, an denen sich etwas geändert hat
   render() {
     if (this._dragging) { this._renderLater = true; return }
     const q = this.query.toLowerCase()
     if (this.projectId && !this._project()) this.projectId = null
-    const project = q ? null : this._project()
+    const project = q ? null : this._project(), view = this._view()
+    for (const v of document.querySelectorAll('.view')) v.hidden = v !== view
+    document.body.classList.toggle('in-project', !!project)
 
-    this._renderHero(project)
-
-    const showTiles = !q && !project && this.state.projects.length > 0
-    $('projects').hidden = !showTiles
-    if (showTiles) reconcile($('tiles'), this.state.projects.map(p => p.id), () => this._createTile(), (el, id) => this._updateTile(el, id))
-
-    const grouped = new Set(this.state.projects.flatMap(p => p.listTypes))
+    const { projects, listTypes } = this.state
     let keys
-    if (q) keys = this.state.listTypes.filter(lt => this._matches(lt).length || this._label(lt).toLowerCase().includes(q))
-    else if (project) keys = project.listTypes
-    else keys = this.state.listTypes.filter(lt => !grouped.has(lt))
-
-    $('lists-title').textContent = q ? 'Treffer' : 'Listen'
-    $('lists-title').hidden = !q && !showTiles
-    reconcile($('cards'), keys, lt => this._createCard(lt), (el, lt) => this._updateCard(el, lt))
-
-    const empty = $('empty-page')
-    empty.hidden = keys.length > 0
-    if (!keys.length) {
-      empty.innerHTML = q ? `${ICONS.inbox}<p>Nichts gefunden für „${esc(this.query)}“.</p>`
-        : `${ICONS.inbox}<p>${project ? 'Noch keine Liste in diesem Projekt.' : this.state.projects.length ? 'Alle Listen liegen in Projekten.' : 'Noch keine Listen.'}</p><button class="btn quiet" type="button" data-action="new-list">Liste anlegen</button>`
+    if (q) keys = listTypes.filter(lt => this._matches(lt).length || this._label(lt).toLowerCase().includes(q))
+    else if (project) { this._renderHero(project); keys = project.listTypes }
+    else {
+      const grouped = new Set(projects.flatMap(p => p.listTypes))
+      keys = listTypes.filter(lt => !grouped.has(lt))
+      view.querySelector('.projects').hidden = !projects.length
+      view.querySelector('.lists-title').hidden = !projects.length || !keys.length
+      reconcile($('tiles'), projects.map(p => p.id), () => this._createTile(), (el, id) => this._updateTile(el, id))
     }
-    $('drag-hint').hidden = !isTouch.matches || !!q || !!project || keys.length < 2 || !!store.get('_listAppHintSeen')
-  }
+    reconcile(view.querySelector('.cards'), keys, lt => this._createCard(lt), (el, lt) => this._updateCard(el, lt))
 
-  _hideHint() { store.set('_listAppHintSeen', '1'); $('drag-hint').hidden = true }
+    const empty = view.querySelector('.empty-page')
+    empty.hidden = keys.length > 0 || (!q && !project && projects.length > 0)
+    this._prefill()
+    if (!empty.hidden) empty.innerHTML = q ? `${ICONS.inbox}<p>Nichts gefunden</p>` : `${ICONS.inbox}<button class="btn quiet" type="button" data-action="new-list">Neue Liste</button>`
+  }
 
   _coverImg(img, p) {
     const key = p.image || p.coverPreset || defaultCover(p.id)
@@ -570,14 +593,11 @@ class ListApp {
 
   _renderHero(p) {
     const hero = $('hero')
-    hero.hidden = !p
-    document.body.classList.toggle('in-project', !!p)
-    if (!p) return
     if (!hero.firstChild) {
       hero.innerHTML = `
-        <img class="cover" alt="" />
-        <button class="glass round" type="button" data-action="close-project" aria-label="Zurück zur Startseite">${ICONS.back}</button>
-        <button class="glass round" type="button" data-action="project-menu" aria-label="Projekt-Optionen">${ICONS.more}</button>
+        <div class="cover-box"><img class="cover" alt="" /></div>
+        <button class="round" type="button" data-action="close-project" aria-label="Zurück zur Startseite">${ICONS.back}</button>
+        <button class="round" type="button" data-action="project-menu" aria-label="Projekt-Optionen">${ICONS.more}</button>
         <div class="hero-text"><h2></h2><p></p></div>`
     }
     hero.dataset.key = p.id
@@ -590,8 +610,8 @@ class ListApp {
     const el = document.createElement('article')
     el.className = 'tile'
     el.innerHTML = `
-      <button class="tile-open" type="button" data-action="open-project"><img class="cover" alt="" /><span class="tile-text"><b></b><small></small></span></button>
-      <button class="glass round small" type="button" data-action="project-menu" aria-label="Projekt-Optionen">${ICONS.more}</button>`
+      <button class="tile-open" type="button" data-action="open-project"><span class="cover-box"><img class="cover" alt="" /></span><span class="tile-text"><b></b><small></small></span></button>
+      <button class="round small" type="button" data-action="project-menu" aria-label="Projekt-Optionen">${ICONS.more}</button>`
     return el
   }
 
@@ -614,7 +634,6 @@ class ListApp {
       </div>
       <div class="card-body"><div>
         <div class="rows"></div>
-        <p class="card-empty"></p>
         <form class="add" autocomplete="off">
           <button class="icon-btn add-prio" type="button" data-action="cycle-prio">${ICONS.prio}</button>
           <input type="text" maxlength="500" enterkeyhint="send" autocapitalize="sentences" />
@@ -627,48 +646,108 @@ class ListApp {
     return el
   }
 
-  _updateCard(el, lt) {
-    const items = this._items(lt)
-    const done = items.filter(i => i.completed).length
-    const open = items.length - done
-    const q = this.query
-    const isOpen = !!q || this._open.has(lt) || !isPhone.matches
-    const fresh = !el.dataset.ready
-    el.dataset.ready = '1'
+  _isOpen(lt) { return !!this.query || !isPhone.matches || this._open.has(lt) }
 
+  _updateCard(el, lt) {
+    const items = this._items(lt), open = this._isOpen(lt), q = this.query
+    // Nichts geändert? Dann gar nicht erst anfassen.
+    const sig = JSON.stringify([items, this._label(lt), this.state.listIcons[lt], open, q, q && this._projectOf(lt)?.name, items.filter(i => this._settling.has(i.id)).map(i => i.id), this._draft[lt]?.priority, this._draft[lt]?.photo?.id])
+    if (el._sig === sig) return
+    el._sig = sig
+
+    const done = items.filter(i => i.completed).length, left = items.length - done
     const icon = this._icon(lt), tile = el.querySelector('.icon-tile')
     if (tile._icon !== icon) { tile.innerHTML = icon; tile._icon = icon }
-    el.querySelector('.card-title b').textContent = this._label(lt)
+    setText(el.querySelector('.card-title b'), this._label(lt))
     const inProject = q && this._projectOf(lt)
-    el.querySelector('.card-title small').textContent = inProject ? `in ${inProject.name}`
-      : !items.length ? 'Leer' : !open ? 'Alles erledigt' : done ? `${open} offen · ${done} erledigt` : `${open} offen`
+    setText(el.querySelector('.card-title small'), inProject ? `in ${inProject.name}`
+      : !items.length ? 'Leer' : !left ? 'Alles erledigt' : done ? `${left} offen · ${done} erledigt` : `${left} offen`)
+    el.querySelector('.card-title').setAttribute('aria-expanded', open)
+    el.classList.toggle('open', open)
 
-    el.classList.toggle('open', isOpen)
-    el.querySelector('.card-title').setAttribute('aria-expanded', isOpen)
-    el.querySelector('.card-body').inert = !isOpen
+    // Zugeklappte Karten füllt _prefill() in ruhigen Momenten, damit das Aufklappen sofort losgeht
+    el._stale = !open
+    if (open) this._fillCard(el, lt)
+  }
 
-    // Offene zuerst, Erledigte unten
+  _prefill() {
+    clearTimeout(this._prefillTimer)
+    this._prefillTimer = setTimeout(() => {
+      if (this._dragging) return
+      const el = [...this._view().querySelectorAll('.card')].find(c => c._stale)
+      if (!el) return
+      el._stale = false
+      this._fillCard(el, el.dataset.key)
+      this._prefill()
+    }, 200)
+  }
+
+  _fillCard(el, lt) {
+    const items = this._items(lt), q = this.query
     const isDone = i => (this._settling.has(i.id) ? this._settling.get(i.id) : i.completed)
     const visible = q ? this._matches(lt) : items
-    const sorted = [...visible.filter(i => !isDone(i)), ...visible.filter(isDone)]
+    const sorted = [...visible.filter(i => !isDone(i)), ...visible.filter(isDone)]   // Erledigte unten
     const byId = new Map(sorted.map(i => [i.id, i]))
     const rows = el.querySelector('.rows')
+    const live = rows.childElementCount > 0 && el.classList.contains('open') && !el._toggling
+    const added = []
     const update = () => reconcile(rows, sorted.map(i => i.id), () => {
       const row = this._createRow()
-      if (!fresh && isOpen && !calmMotion.matches) row.animate([{ opacity: 0, transform: 'scale(.96)' }, {}], { duration: 260, easing: 'ease-out' })
+      if (live) added.push(row)
       return row
     }, (row, id) => this._updateRow(row, byId.get(id)))
-    isOpen && !fresh ? flip([...rows.children], update) : update()
+    const orderChanged = live && [...rows.children].map(r => r.dataset.key).join() !== sorted.map(i => i.id).join()
+    orderChanged ? flip([...rows.children, ...rows.parentElement.children].filter(n => n !== rows), update) : update()
+    if (!calmMotion.matches) for (const row of added) row.animate([{ opacity: 0, transform: 'translateY(-10px)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE_OUT })
 
-    const empty = el.querySelector('.card-empty')
-    empty.hidden = visible.length > 0
-    empty.textContent = q ? 'Kein passender Eintrag.' : this._config(lt).empty
-
-    const clear = el.querySelector('.clear-done')
+    const done = items.filter(i => i.completed).length, clear = el.querySelector('.clear-done')
     clear.hidden = !done || !!q
-    clear.textContent = `Erledigte löschen (${done})`
-
+    setText(clear, `Erledigte löschen (${done})`)
     this._updateDraft(el, lt)
+  }
+
+  /** Auf-/Zuklappen ohne Layout pro Bild: Endzustand sofort, dann nur Ausschnitt und Verschiebung animieren. */
+  _toggleCard(el, lt) {
+    el._toggling?.()
+    const open = !this._open.has(lt), scroller = $('scroller')
+    this._setOpen(lt, open)
+    haptic('light')
+    const below = []
+    for (let n = el.nextElementSibling; n; n = n.nextElementSibling) below.push(n)
+    const h0 = el.offsetHeight
+    el.querySelector('.card-title').setAttribute('aria-expanded', open)
+    if (open) { el._sig = null; this._updateCard(el, lt) } else el.classList.add('closing')
+    const d = open ? el.offsetHeight - h0 : h0 - el.querySelector('.card-head').offsetHeight
+    let anims = []
+    const finish = () => {
+      el._toggling = null
+      anims.forEach(a => a.cancel())
+      el.classList.remove('closing')
+      if (!open) { el._sig = null; this._updateCard(el, lt) }
+    }
+    if (calmMotion.matches || document.hidden || d <= 0) { finish(); return }
+
+    const opt = { duration: Math.min(420, 260 + d * .25), easing: EASE_OUT, fill: 'both' }
+    const cutOff = { clipPath: `inset(0 0 ${d}px 0 round 24px)` }, full = { clipPath: 'inset(0 0 0 0 round 24px)' }
+    const up = { transform: `translateY(${-d}px)` }, rest = { transform: 'translateY(0)' }
+    // Nur bewegen, was auch zu sehen ist
+    const limit = scroller.getBoundingClientRect().bottom + d
+    const seen = below.filter(n => n.getBoundingClientRect().top < limit)
+    anims = [el.animate(open ? [cutOff, full] : [full, cutOff], opt), ...seen.map(n => n.animate(open ? [up, rest] : [rest, up], opt))]
+    if (!open) {
+      const max = scroller.scrollHeight - d - scroller.clientHeight
+      if (scroller.scrollTop > max) scroller.scrollTo({ top: Math.max(0, max), behavior: 'smooth' })
+    }
+    el._toggling = finish
+    anims[0].finished.then(() => { if (el._toggling === finish) finish() }, () => {})
+    if (open) this._reveal(el)
+  }
+
+  /** Aufgeklappte Liste ins Bild holen, falls sie unten hinausragt. */
+  _reveal(el) {
+    const s = $('scroller'), r = el.getBoundingClientRect(), topLimit = $('add-menu-btn').getBoundingClientRect().bottom + 14
+    const over = r.bottom - (s.clientHeight - 24)
+    if (over > 0) s.scrollBy({ top: Math.min(over, r.top - topLimit), behavior: 'smooth' })
   }
 
   _updateDraft(el, lt) {
@@ -725,10 +804,6 @@ class ListApp {
     store.set('_listAppOpen', JSON.stringify([...this._open].filter(k => this.state.lists[k])))
   }
 
-  _reveal(lt) {
-    requestAnimationFrame(() => document.querySelector(`.card[data-key="${CSS.escape(lt)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }))
-  }
-
   // ── Suche ──────────────────────────────────────
 
   _matches(lt) {
@@ -777,7 +852,12 @@ class ListApp {
     addEventListener('popstate', e => this._showProject(e.state?.project ?? null, !e.hasUAVisualTransition))
     addEventListener('online', () => { this._fs ? this._schedulePush(0) : this._connect() })
     addEventListener('offline', () => this._setSync('offline'))
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this._pushWanted) this._flush() })
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) return
+      this._persistNow()
+      if (this._pushWanted) this._flush()
+    })
+    addEventListener('pagehide', () => this._persistNow())
     isPhone.addEventListener('change', () => this.render())
     // iOS wertet :active nur aus, wenn es einen Touch-Listener gibt
     document.addEventListener('touchstart', () => {}, { passive: true })
@@ -805,9 +885,6 @@ class ListApp {
     }
     haptic('light')
     if (!document.startViewTransition || calmMotion.matches || document.hidden) { apply(); return }
-    const r = btn.getBoundingClientRect()
-    html.style.setProperty('--tx', `${r.left + r.width / 2}px`)
-    html.style.setProperty('--ty', `${r.top + r.height / 2}px`)
     html.classList.add('vt-theme')
     document.startViewTransition(apply).finished.catch(() => {}).then(() => html.classList.remove('vt-theme'))
   }
@@ -836,11 +913,7 @@ class ListApp {
       switch (btn.dataset.action) {
         case 'toggle-card':
           if (!isPhone.matches) { if (btn.classList.contains('card-title')) this.renameList(lt); break }
-          if (this.query) break
-          this._setOpen(lt, !this._open.has(lt))
-          haptic('light')
-          this.render()
-          if (this._open.has(lt)) setTimeout(() => this._reveal(lt), 260)
+          if (!this.query) this._toggleCard(btn.closest('.card'), lt)
           break
         case 'pick-icon': this.pickListIcon(lt); break
         case 'card-menu': this._listMenu(lt, btn); break
@@ -885,7 +958,7 @@ class ListApp {
     initGestures({
       root, scroller: $('scroller'), haptic,
       topInset: () => $('add-menu-btn').getBoundingClientRect().bottom,
-      onSwipeDelete: row => { this._hideHint(); this.deleteItem(keyOf(row), row.dataset.key) },
+      onSwipeDelete: row => this.deleteItem(keyOf(row), row.dataset.key),
       onItemDrop: d => this._dropItem(d),
       onListDrop: d => this._dropList(d),
       onDragState: on => {
@@ -973,6 +1046,15 @@ class ListApp {
       const b = e.target.closest('[data-priority]')
       if (b) { this._setEditPriority(b.dataset.priority); haptic('light') }
     })
+    $('edit-tag-input').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.value.trim()) { e.preventDefault(); this._takeTag(); this._renderEditTags() }
+      else if (e.key === 'Backspace' && !e.target.value && this._editing.tags.length) { this._editing.tags.pop(); this._renderEditTags() }
+    })
+    $('edit-tag-input').addEventListener('input', e => { if (e.target.value.includes(',')) { this._takeTag(); this._renderEditTags() } })
+    $('edit-tags').addEventListener('click', e => {
+      const b = e.target.closest('[data-tag]')
+      if (b) { this._editing.tags.splice(b.dataset.tag, 1); this._renderEditTags() } else $('edit-tag-input').focus()
+    })
     $('edit-delete').addEventListener('click', () => {
       const { lt, id } = this._editing
       this._closeSheet($('sheet-edit'))
@@ -1055,7 +1137,7 @@ class ListApp {
     })
   }
 
-  _inform(title, text) { return this._confirm(title, text, 'Verstanden', { danger: false, cancel: false }) }
+  _inform(title, text) { return this._confirm(title, text, 'OK', { danger: false, cancel: false }) }
 
   _pickIcon(current) {
     const d = $('sheet-icon'), grid = $('icon-grid')
@@ -1109,12 +1191,31 @@ class ListApp {
 
   // ── Eintrag bearbeiten ─────────────────────────
 
-  _grow(el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px` }
+  _grow(...els) {
+    if (CSS.supports('field-sizing', 'content')) return   // erledigt das CSS
+    els.forEach(el => { el.style.height = 'auto' })
+    const heights = els.map(el => el.scrollHeight)
+    els.forEach((el, i) => { el.style.height = `${heights[i]}px` })
+  }
 
   _setEditPriority(p) {
     this._editing.priority = p
     $('edit-priority').dataset.value = p
     $('edit-priority').querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', b.dataset.priority === p))
+  }
+
+  _renderEditTags() {
+    const box = $('edit-tags')
+    box.querySelectorAll('button').forEach(b => b.remove())
+    $('edit-tag-input').insertAdjacentHTML('beforebegin', this._editing.tags.map((t, i) => `<button type="button" data-tag="${i}" aria-label="${esc(t)} entfernen">${esc(t)}${ICONS.x}</button>`).join(''))
+  }
+
+  /** Getippten Text als Tag übernehmen; liefert alle Tags. */
+  _takeTag() {
+    const input = $('edit-tag-input'), fresh = input.value.split(',').map(t => t.trim()).filter(Boolean)
+    input.value = ''
+    this._editing.tags = [...new Set([...this._editing.tags, ...fresh])]
+    return this._editing.tags
   }
 
   _showEditPhoto(src) {
@@ -1130,7 +1231,9 @@ class ListApp {
     $('edit-title').textContent = this._label(lt)
     $('edit-text').value = item.text
     $('edit-notes').value = item.notes
-    $('edit-tags').value = item.tags.join(', ')
+    this._editing.tags = [...item.tags]
+    $('edit-tag-input').value = ''
+    this._renderEditTags()
     this._setEditPriority(item.priority)
     this._showEditPhoto(null)
     if (item.image) this._loadImage(item.image).then(url => { if (url && this._editing?.id === id && this._editing.photo === undefined) this._showEditPhoto(url) })
@@ -1138,15 +1241,14 @@ class ListApp {
     const panel = $('sheet-edit').querySelector('.sheet-panel')
     const d = this._openSheet('sheet-edit', isTouch.matches ? panel : $('edit-text'))
     d.querySelector('.sheet-body').scrollTop = 0
-    this._grow($('edit-text'))
-    this._grow($('edit-notes'))
+    this._grow($('edit-text'), $('edit-notes'))
   }
 
   _saveEdit() {
     const { lt, id, before, priority, photo } = this._editing
     const text = $('edit-text').value.replace(/\s*\n\s*/g, ' ').trim()
     if (!text) { $('edit-text').focus(); return }
-    const next = { text, priority, notes: $('edit-notes').value.trim(), tags: [...new Set($('edit-tags').value.split(',').map(t => t.trim()).filter(Boolean))], image: before.image }
+    const next = { text, priority, notes: $('edit-notes').value.trim(), tags: this._takeTag(), image: before.image }
     if (photo !== undefined) {
       if (photo) this._saveImage(photo.id, photo.dataURL)
       next.image = photo?.id ?? null
@@ -1206,8 +1308,8 @@ class ListApp {
   async _onBell() {
     const state = $('notify-btn').dataset.state
     if (state === 'busy') return
-    if (state === 'install') return this._inform('Nur als App auf dem iPhone', 'Tippe in Safari auf Teilen und dann auf „Zum Home-Bildschirm“. Öffne die App von dort und tippe hier noch einmal auf die Glocke.')
-    if (state === 'denied') return this._inform('Benachrichtigungen sind blockiert', 'Erlaube sie in den Einstellungen deines Handys oder Browsers für diese Seite und lade die App neu.')
+    if (state === 'install') return this._inform('Nicht in Safari verfügbar', 'Mitteilungen gibt es auf dem iPhone nur in der App vom Home-Bildschirm.')
+    if (state === 'denied') return this._inform('Mitteilungen sind blockiert', 'Sie sind in den Einstellungen deines Handys für diese App ausgeschaltet.')
     const wasOn = state === 'on'
     this._setBell('busy')
     try {
@@ -1224,7 +1326,7 @@ class ListApp {
       const perm = await Notification.requestPermission()
       if (perm !== 'granted') { this._setBell(perm === 'denied' ? 'denied' : 'off'); return }
       if (!store.get('_listAppUsername')) {
-        const res = await this._ask({ title: 'Wie heißt du?', text: 'Dein Name steht in den Mitteilungen, die die anderen bekommen.', placeholder: 'Vorname' })
+        const res = await this._ask({ title: 'Wie heißt du?', placeholder: 'Vorname' })
         if (res) store.set('_listAppUsername', res.value)
       }
       const key = Uint8Array.from(atob(VAPID_PUBLIC_KEY.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
@@ -1406,7 +1508,7 @@ class ListApp {
       if (!photo) return
       ;(this._draft[lt] ??= {}).photo = photo
     }
-    const card = document.querySelector(`.card[data-key="${CSS.escape(lt)}"]`)
+    const card = this._card(lt)
     if (card) this._updateDraft(card, lt)
   }
 

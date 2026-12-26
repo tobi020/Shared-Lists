@@ -38,8 +38,8 @@
 <body>
 
   <header class="top" id="top">
-    <h1 class="brand">HOLZ<span>&amp;</span>STEIN</h1>
-    <div class="sync" id="sync" role="status"><i></i><span></span></div>
+    <h1 class="brand" aria-label="Holz&amp;Stein">Holz<svg viewBox="112 66 312 346" aria-hidden="true"><path d="M356 380L190 186C158 146 178 92 230 92C286 92 302 152 258 188L182 246C132 286 138 384 222 384C290 384 326 322 396 214"/></svg>Stein</h1>
+    <span class="sync" id="sync" role="status"></span>
 
     <div class="search" role="search">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
@@ -54,12 +54,10 @@
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="bell" d="M18 8.5a6 6 0 00-12 0c0 6.5-2.7 8.5-2.7 8.5h17.4S18 15 18 8.5z"/><path d="M13.7 20.5a2 2 0 01-3.4 0"/><path class="bell-slash" d="M4 4l16 16"/></svg>
       </button>
       <button id="theme-btn" type="button" aria-label="Hell-/Dunkelmodus umschalten">
-        <!-- Sonne ↔ Mond: ein Kreis, über den sich ein zweiter als Schatten schiebt -->
-        <svg class="icon theme-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <mask id="moon-mask"><rect width="24" height="24" fill="#fff"/><circle class="moon-cut" cx="17" cy="7" r="7.5" fill="#000"/></mask>
-          <g mask="url(#moon-mask)"><circle class="sun-core" cx="12" cy="12" r="5"/></g>
-          <g class="sun-rays"><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></g>
-        </svg>
+        <span class="theme-icons">
+          <svg class="icon sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.6" fill="currentColor"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          <svg class="icon moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.2A8.8 8.8 0 119.8 3.5a7 7 0 0010.7 10.7z" fill="currentColor"/></svg>
+        </span>
       </button>
       <button id="share-btn" type="button" aria-label="Listen teilen">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M7.8 7.2L12 3l4.2 4.2"/><path d="M8 11H6.5a2 2 0 00-2 2v6a2 2 0 002 2h11a2 2 0 002-2v-6a2 2 0 00-2-2H16"/></svg>
@@ -72,21 +70,29 @@
 
   <main class="scroller" id="scroller">
     <div class="page" id="dashboard">
-      <div class="hero" id="hero" hidden></div>
-      <section id="projects" hidden>
-        <h2 class="section-title">Projekte</h2>
-        <div class="tiles" id="tiles"></div>
-      </section>
       <div class="empty-page" id="boot-error" hidden>
-        <p>Die App konnte nicht geladen werden. Prüfe deine Internetverbindung.</p>
+        <p>Keine Internetverbindung.</p>
         <button class="btn quiet" type="button" onclick="location.reload()">Nochmal versuchen</button>
       </div>
-      <section id="lists">
-        <h2 class="section-title" id="lists-title" hidden>Listen</h2>
-        <div class="cards" id="cards"></div>
-        <div class="empty-page" id="empty-page" hidden></div>
-        <p class="hint" id="drag-hint" hidden>Liste gedrückt halten, um sie zu verschieben oder in ein Projekt zu ziehen. Einträge nach links wischen, um sie zu löschen.</p>
-      </section>
+      <!-- Drei Ansichten nebeneinander: Umschalten blendet nur um, statt alles neu zu bauen -->
+      <div class="view" id="view-home">
+        <section class="projects" hidden>
+          <h2 class="section-title">Projekte</h2>
+          <div class="tiles" id="tiles"></div>
+        </section>
+        <h2 class="section-title lists-title" hidden>Listen</h2>
+        <div class="cards"></div>
+        <div class="empty-page" hidden></div>
+      </div>
+      <div class="view" id="view-project" hidden>
+        <div class="hero" id="hero"></div>
+        <div class="cards"></div>
+        <div class="empty-page" hidden></div>
+      </div>
+      <div class="view" id="view-search" hidden>
+        <div class="cards"></div>
+        <div class="empty-page" hidden></div>
+      </div>
     </div>
   </main>
 
@@ -140,7 +146,7 @@
           <button type="button" role="radio" data-priority="high"><i class="dot high"></i>Hoch</button>
         </div>
         <h3 class="group-title">Tags</h3>
-        <input class="field" id="edit-tags" type="text" placeholder="mit Komma trennen, z. B. dringend, Markt" aria-label="Tags" autocomplete="off" />
+        <div class="field tag-field" id="edit-tags"><input type="text" id="edit-tag-input" placeholder="Hinzufügen" aria-label="Tag hinzufügen" maxlength="30" autocomplete="off" enterkeyhint="done" /></div>
         <h3 class="group-title">Foto</h3>
         <div class="photo-field">
           <button class="btn quiet" id="edit-photo-add" type="button"></button>
@@ -166,7 +172,7 @@
   <dialog class="sheet" id="sheet-icon" aria-labelledby="icon-title">
     <div class="sheet-panel tall" tabindex="-1" autofocus>
       <div class="sheet-head"><span></span><h2 id="icon-title">Icon</h2><button class="link-btn strong" type="button" data-close>Fertig</button></div>
-      <input class="field icon-search" id="icon-search" type="search" placeholder="Suchen, z. B. Urlaub" aria-label="Icon suchen" autocomplete="off" />
+      <input class="field icon-search" id="icon-search" type="search" placeholder="Suchen" aria-label="Icon suchen" autocomplete="off" />
       <div class="sheet-body"><div class="icon-grid" id="icon-grid"></div></div>
     </div>
   </dialog>

@@ -15,15 +15,15 @@ const SPRING = 'cubic-bezier(.2,.9,.25,1.1)'
 
 /** Führt eine DOM-Änderung aus und lässt verschobene Elemente an ihren neuen Platz gleiten. */
 export function flip(elements, change, duration = 320) {
-  const els = [...elements]
-  const before = new Map(els.map(el => [el, el.getBoundingClientRect().top]))
+  const els = [...elements], tops = () => els.map(el => el.getBoundingClientRect().top)
+  const before = tops()
   change()
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
-  for (const [el, top] of before) {
-    if (!el.isConnected) continue
-    const dy = top - el.getBoundingClientRect().top
-    if (Math.abs(dy) > 1) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration, easing: SPRING })
-  }
+  const after = tops()
+  els.forEach((el, i) => {
+    const dy = before[i] - after[i]
+    if (el.isConnected && Math.abs(dy) > 1) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration, easing: SPRING })
+  })
 }
 
 export function initGestures({ root, scroller, topInset, haptic, onSwipeDelete, onItemDrop, onListDrop, onDragState }) {
@@ -220,6 +220,8 @@ export function initGestures({ root, scroller, topInset, haptic, onSwipeDelete, 
 
   function endSort(cancelled) {
     const { el, ghost, kind, target, fromList, wasOpen, home } = g
+    // Nur angehoben und wieder losgelassen → nichts ändern, nichts speichern
+    if (!target && el.parentElement === home.parent && el.nextElementSibling === home.next) cancelled = true
     cancelAnimationFrame(g.raf)
     suppressUntil = Date.now() + 400
     reset()
